@@ -66,7 +66,7 @@ class Enemy:
         x,y=int(self.position.x),int(self.position.y)
         w = max(self.radius*2,24)
         pygame.draw.circle(screen, self.color, (x, y), self.radius)        
-        pygame.draw.rect(screen, (120, 20, 20), (x - w / 2, y - self.radius - 10, w, 5))   # kırmızı bar arka planı (kayıp can)
+        pygame.draw.rect(screen, (120, 20, 20), (x - w / 2, y - self.radius - 10, w, 5)) 
         pygame.draw.rect(screen, (76, 175, 80), (x - w / 2, y - self.radius - 10, w * max(0, self.hp / self.max_hp), 5)) 
     def uptade(self,dt):
         if not self.alive:
@@ -181,7 +181,7 @@ def find_tower_at(state, pos):
         if t.position.distance_to(pos) <= 20: return t
 def control(state,key,pos):
     tower = find_tower_at(state,pos)
-    if key in TOWER_KEYS:                      # --- kule kur ---
+    if key in TOWER_KEYS:                     
         spec = TOWER_TYPES[TOWER_KEYS[key]]
         if state["gold"] < spec["tower_cost"]: say(state, "Yetersiz altın!")
         elif not is_avalible(pos, state["towers"], state["path"]): say(state, "Buraya kule kurulamaz!")
