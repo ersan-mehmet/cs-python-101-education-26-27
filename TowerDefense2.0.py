@@ -1,0 +1,272 @@
+import pygame,sys,random
+
+# sabitler
+WIDTH = 900
+HEIGHT = 700
+HP_INCREASE = 1,18
+MAX_WAVE = 25
+DIFFICULTIES = {
+    "easy": {"speed":0.9,"lives":15,"hp":0.85},
+    "normal" :{"speed":1,"lives":10,"hp":1},
+    "hard": {"speed":1.3,"lives": 7,"hp":1.5}
+}
+MAPS = [                           
+    {"name": "Yilan Yolu", "grass": (84, 150, 70), "seed": 1,
+     "points": [(-30, 150), (740, 150), (740, 300), (160, 300), (160, 450), (740, 450), (740, 600), (860, 600)]},
+    {"name": "Vadi", "grass": (110, 150, 60), "seed": 2,
+     "points": [(-30, 360), (170, 360), (170, 150), (400, 150), (400, 560), (630, 560), (630, 240), (860, 240)]},
+    {"name": "Spiral","grass": (70, 140, 100), "seed": 3,
+     "points": [(-30, 150), (830, 150), (830, 610), (70, 610), (70, 300), (600, 300), (600, 460), (330, 460)]},
+]
+ENEMY_TYPES = {
+    "goblin": {"health": 70,   "speed": 70,  "color": (90, 200, 90),   "reward": 6,  "lives": 1, "radius": 12},
+    "wolf":   {"health": 45,   "speed": 130, "color": (170, 170, 185), "reward": 7,  "lives": 1, "radius": 11},
+    "orc":    {"health": 240,  "speed": 55,  "color": (210, 100, 55),  "reward": 14, "lives": 2, "radius": 15},
+    "golem":  {"health": 1000, "speed": 38,  "color": (150, 70, 200),  "reward": 45, "lives": 4, "radius": 19},
+}
+TOWER_TYPES = {                          
+    "archer": {"name": "Okçu",    "tower_cost": 50,  "tower_damage": 12, "tower_range": 130, "reload_time": 0.5, "color": (230, 200, 40)},
+    "mage":   {"name": "Büyücü",  "tower_cost": 80,  "tower_damage": 45, "tower_range": 110, "reload_time": 1.2, "color": (70, 110, 240)},
+    "sniper": {"name": "Nişanci", "tower_cost": 120, "tower_damage": 90, "tower_range": 200, "reload_time": 1.8, "color": (50, 170, 90)},
+}
+TOWER_KEYS = {pygame.K_1: "archer", pygame.K_2: "mage", pygame.K_3: "sniper"}   
+MAP_KEYS = {pygame.K_1: 0, pygame.K_2: 1, pygame.K_3: 2} 
+
+def distance(p, a, b):#uzunluk fonksiyonu placement için kullanılmış
+    """Bir noktanın (p) yol çizgisine (a-b) olan en kısa mesafesini hesaplar."""
+    ab = b - a
+    ap = p - a
+    if ab.length_squared() == 0:
+        return ap.length()
+    t = max(0.0, min(1.0, ap.dot(ab) / ab.length_squared()))
+    closest = a + ab * t
+    return p.distance_to(closest)
+def is_avalible(pos,towers,path):
+    r =16
+    if not (pos.x<=WIDTH-r and 60+r <= pos.y <= HEIGHT):
+        return False
+    for i in range(len(path) - 1):
+        if any(distance(path[i], path[i + 1], pos)) < 40:
+            return False
+    return all(pos.distance_to(t.position) >=38 for t in towers)
+class Enemy:
+    def __init__(self,health,speed,color,reward,path,lives_cost=1,radius=14):
+        self.MaxHp=self.hp=health
+        self.speed= speed
+        self.color= color
+        self.reward = reward
+        self.path = path
+        self.lives_cost = lives_cost
+        self.radius = radius
+        self.alive = True
+        self.reached_end= False
+        self.index=1
+        self.position=pygame.math.Vector2(path[0])
+    def draw(self,screen):
+        x,y=int(self.position.x),int(self.position.y)
+        w = max(self.radius*2,24)
+        pygame.draw.circle(screen, self.color, (x, y), self.radius)        
+        pygame.draw.rect(screen, (120, 20, 20), (x - w / 2, y - self.radius - 10, w, 5))   # kırmızı bar arka planı (kayıp can)
+        pygame.draw.rect(screen, (76, 175, 80), (x - w / 2, y - self.radius - 10, w * max(0, self.hp / self.max_hp), 5)) 
+    def uptade(self,dt):
+        if not self.alive:
+            return None
+        target = self.path[self.target_index]
+        step= self.speed*dt
+        direction = target-self.position
+        if direction.length() > step:     
+            self.position += step*direction.normalize()
+        else :
+            self.position=pygame.math.Vector2(target)
+            self.index +=1
+            if self.index >= len(self.path):
+                self.alive = False
+                self.reached_end = True
+class Tower:
+    def __init__(self,damage,range,cost,position,color,name,level=1,reload=1):
+        self.damage=damage
+        self.range=range
+        self.cost=cost
+        self.position=pygame.math.Vector2(position)
+        self.level=level
+        self.name=name
+        self.reload = reload
+        self.color= color
+        self.timer= 0
+    def upgrade(self):
+        if self.level < 3:
+            self.level +=1
+            self.cost += int(self.tower_cost * (0.5 + 0.5 * self.level)) ###
+            self.damage *=1.4
+            self.range *= 1.15
+            self.reload *=0,9
+    def draw(self,screen):
+        r = pygame.Rect(0, 0,32,32)       
+        r.center = (int(self.position.x), int(self.position.y)) 
+        pygame.draw.rect(screen, self.color, r, border_radius=6)       
+        pygame.draw.rect(screen, (30, 30, 30), r, 3, border_radius=6)  
+        pygame.draw.circle(screen, (30, 30, 30), r.center, 8)          
+        for i in range(self.level):         #  beyaz nokta
+            pygame.draw.circle(screen, (255, 255, 255), (int(self.position.x + (i - (self.level - 1) / 2) * 9), int(self.position.y + 24)), 3)
+    def update(self,dt,enemies,projectiles):
+        self.timer -= dt
+        if self.timer <= 0:
+            for e in enemies:
+                if e.alive and self.position.distance_squared_to(e.position) <= self.range**2:
+                    projectiles.append(Projectile(self.position,e,self.damage,self.color))
+                    self.timer += self.reload
+                    break
+class Projectiles:
+    def __init__(self,start,target,damage,color):
+        self.position = pygame.math.Vector2(start)
+        self.target = target
+        self.damage = damage
+        self.color= color
+        self.speed= 460
+        self.alive = True
+    def draw(self,screen):
+        pygame.draw.circle(screen,self.color,(int(self.position.x), int(self.position.y), 5))    
+    def update(self,dt):
+        if self.target.alive == False:
+            self.alive = False
+            return None
+        direction = self.target.position - self.position
+        if direction.lenght()<= 10:
+            self.alive =False
+            self.target.hp -= self.damage
+            if self.target.hp <= 0:
+                self.target.alive = False
+        else :
+            self.position += direction.normalize()*self.speed*dt
+def  add_enemy(state,kind):
+    spec=ENEMY_TYPES[kind]
+    diff=DIFFICULTIES[state["difficulty"]]         
+    scale = HP_INCREASE**(state["wawe"] -1)
+    state["enemies"].append(Enemy(
+                                spec["health"] * diff["hp"] * scale,
+                                spec["speed"] * diff["speed"], spec["color"],
+                                int(spec["reward"] * diff["reward"]), 
+                                state["path"], spec["lives"], spec["radius"]))
+def wawe(wave):
+    standart = ["goblin"] * (3+wave*2)
+    if wave >=2: 
+        standart += ["wolf"]*(wave*2)
+    if wave >= 4:
+        standart += ["orc"]*(wave//2+1)
+    if wave %5 == 0:
+        standart+= ["golem"]*(wave//5)
+    return standart
+def reset_game(index=0,difficulty="normal"):
+    d= DIFFICULTIES[difficulty]
+    return {
+        "map": index,
+        "difficulty": difficulty,
+        "gold": 100,
+        "lives": d["lives"],
+        "wave": 1,
+        "path": [pygame.math.Vector2(p) for p in MAPS[index]["points"]],
+        "spawn": wawe(1),
+        "spawn_timer":1,
+        "wave_timer": None,
+        "enemies": [],
+        "towers": [],
+        "projectiles": [], 
+        "game_over": False, 
+        "won": False,
+        # "message": "", 
+        # "message_timer": 0.0
+    }
+def find_tower_at(state, pos):                
+    for t in state["towers"]:
+        if t.position.distance_to(pos) <= 20: return t
+def control(state,key,pos):
+    tower = find_tower_at(state,pos)
+    if key in TOWER_KEYS:                      # --- kule kur ---
+        spec = TOWER_TYPES[TOWER_KEYS[key]]
+        if state["gold"] < spec["tower_cost"]: say(state, "Yetersiz altın!")
+        elif not is_avalible(pos, state["towers"], state["path"]): say(state, "Buraya kule kurulamaz!")
+        else: state["towers"].append(Tower(pos, **spec)); state["gold"] -= spec["tower_cost"] 
+    elif key in (pygame.K_e, pygame.K_x):    
+        if tower is None: say(state, "İmleci bir kulenin üstüne getir")
+        elif key == pygame.K_x:             
+            state["gold"] += int(tower.spent * 0.7); state["towers"].remove(tower)
+        elif tower.level >= 3: say(state, "Kule zaten en yüksek seviyede!")
+        elif state["gold"] < tower.upgrade_cost(): say(state, "Yetersiz altın!")
+        else: state["gold"] -= tower.upgrade_cost(); tower.level_up()
+def say(state,text):
+    state["message"]= text
+    state ["timer"] = 1
+def draw_menu(screen,diff,mouse):
+    screen.fill((50,50,50))
+    draw_text(screen, fonts["big"], "TOWER DEFENCE", (WIDTH // 2, 70), (255, 215, 0))
+    draw_text(screen, fonts["normal"], f"Zorluk: {DIFFICULTIES[diff]['name']}   (D tuşu ile değiştir)", (WIDTH // 2, 140))   
+def draw_game():
+def draw_text():
+def uptade():
+
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH,HEIGHT))
+    pygame.display.set_caption("tTower Defense")
+    clock = pygame.time.Clock()
+    scene="menu"
+    difficulty = "normal"
+    state = None
+    while True:
+        dt = clock.tick(60)/1000
+        imleç =pygame.math.Vector2(pygame.mouse.get_pos())
+        for event in pygame.event.get():
+            if event.type == pygame.KEYDOWN:
+                key=event.key()
+            else: key= None
+            if event.type ==pygame.QUIT or key == pygame.K_ESCAPE:
+                pygame.QUIT
+                sys.exit()
+            if scene == "menü":
+                choosen = MAP_KEYS.get(key)
+                if pygame.K_d == key :
+                    difficulty = DIFFICULTIES[(DIFFICULTIES.index(difficulty)+1)%3]
+                if choosen is not None:
+                    state = reset_game(choosen,difficulty)
+                    scene = "aplay"
+            elif key is not None:
+                finish = state["game_over"] or state["win"]
+                if key == pygame.K_ESCAPE:
+                    scene= "menu"
+                elif key == pygame.K_r and finish: 
+                    state = reset_game(state["map"], state["difficulty"]) 
+                elif not finish :
+                    control(state,key,imleç)    
+        pygame.display.flip()
+
+
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
