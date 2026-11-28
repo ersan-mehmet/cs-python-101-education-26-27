@@ -3,12 +3,12 @@ import pygame,sys,random
 # sabitler
 WIDTH = 900
 HEIGHT = 700
-HP_INCREASE = 1,18
+HP_INCREASE = 1.18
 MAX_WAVE = 25
 DIFFICULTIES = {
-    "easy": {"speed":0.9,"lives":15,"hp":0.85},
-    "normal" :{"speed":1,"lives":10,"hp":1},
-    "hard": {"speed":1.3,"lives": 7,"hp":1.5}
+    "easy": {"name":"Kolay","speed":0.9,"lives":15,"hp":0.85},
+    "normal" :{"name":"Normal","speed":1,"lives":10,"hp":1},
+    "hard": {"name":"Zor","speed":1.3,"lives": 7,"hp":1.5}
 }
 MAPS = [                           
     {"name": "Yilan Yolu", "grass": (84, 150, 70), "seed": 1,
@@ -31,6 +31,8 @@ TOWER_TYPES = {
 }
 TOWER_KEYS = {pygame.K_1: "archer", pygame.K_2: "mage", pygame.K_3: "sniper"}   
 MAP_KEYS = {pygame.K_1: 0, pygame.K_2: 1, pygame.K_3: 2} 
+
+CARD_RECTS = [pygame.Rect(56 + i * 281, 210, 225, 175) for i in range(3)] 
 
 def distance(p, a, b):#uzunluk fonksiyonu placement için kullanılmış
     """Bir noktanın (p) yol çizgisine (a-b) olan en kısa mesafesini hesaplar."""
@@ -66,7 +68,7 @@ class Enemy:
         x,y=int(self.position.x),int(self.position.y)
         w = max(self.radius*2,24)
         pygame.draw.circle(screen, self.color, (x, y), self.radius)        
-        pygame.draw.rect(screen, (120, 20, 20), (x - w / 2, y - self.radius - 10, w, 5)) 
+        pygame.draw.rect(screen, (120, 20, 20), (x - w / 2, y - self.radius - 10, w, 5))   # kırmızı bar arka planı (kayıp can)
         pygame.draw.rect(screen, (76, 175, 80), (x - w / 2, y - self.radius - 10, w * max(0, self.hp / self.max_hp), 5)) 
     def uptade(self,dt):
         if not self.alive:
@@ -113,7 +115,7 @@ class Tower:
         if self.timer <= 0:
             for e in enemies:
                 if e.alive and self.position.distance_squared_to(e.position) <= self.range**2:
-                    projectiles.append(Projectile(self.position,e,self.damage,self.color))
+                    projectiles.append(Projectiles(self.position,e,self.damage,self.color))
                     self.timer += self.reload
                     break
 class Projectiles:
@@ -181,7 +183,7 @@ def find_tower_at(state, pos):
         if t.position.distance_to(pos) <= 20: return t
 def control(state,key,pos):
     tower = find_tower_at(state,pos)
-    if key in TOWER_KEYS:                     
+    if key in TOWER_KEYS:                      # --- kule kur ---
         spec = TOWER_TYPES[TOWER_KEYS[key]]
         if state["gold"] < spec["tower_cost"]: say(state, "Yetersiz altın!")
         elif not is_avalible(pos, state["towers"], state["path"]): say(state, "Buraya kule kurulamaz!")
@@ -196,13 +198,102 @@ def control(state,key,pos):
 def say(state,text):
     state["message"]= text
     state ["timer"] = 1
-def draw_menu(screen,diff,mouse):
+def draw_menu(screen,diff,mouse,font):
     screen.fill((50,50,50))
-    draw_text(screen, fonts["big"], "TOWER DEFENCE", (WIDTH // 2, 70), (255, 215, 0))
-    draw_text(screen, fonts["normal"], f"Zorluk: {DIFFICULTIES[diff]['name']}   (D tuşu ile değiştir)", (WIDTH // 2, 140))   
-def draw_game():
-def draw_text():
-def uptade():
+    draw_text(screen, font["big"], "TOWER DEFENCE", (WIDTH // 2, 70), (255, 215, 0))
+    draw_text(screen, font["normal"], f"Zorluk: {DIFFICULTIES[diff]['name']}   (D tuşu ile değiştir)", (WIDTH // 2, 140)) 
+    for i,rect in enumerate(CARD_RECTS):
+        m = MAPS[i]
+        pygame.draw.rect(screen,m["grass"], rect)  
+        pts = [(rect.x + x * 0.25, rect.y + y * 0.25) for x, y in m["points"]]   # yolu 4 kat küçült (önizleme)
+        screen.set_clip(rect)                  # çizimi kartın içine sınırla
+        pygame.draw.lines(screen,( 10,10,10), False, pts, 8)
+        for p in pts: pygame.draw.circle(screen, (10,10,10), (int(p[0]), int(p[1])), 4)   # köşeleri yuvarla
+        screen.set_clip(None)
+        pygame.draw.rect(screen, (255, 215, 0) if rect.collidepoint(mouse.x, mouse.y) else (200, 200, 200), rect, 3)   # fare üstündeyse sarı çerçeve
+        draw_text(screen, font["normal"], f"{i + 1} - {m['name']}", (rect.centerx, rect.bottom + 24))
+        draw_text(screen, font["small"], m["name"], (rect.centerx, rect.bottom + 50), (180, 190, 210))
+    draw_text(screen, font["small"], "Karta tıkla veya 1 / 2 / 3 tuşuna bas.   Oyunda: 1/2/3 kur   E yükselt   X sat   M menü", (WIDTH // 2, 560), (180, 190, 210))
+def draw_game(screen,state,map_surface,mouse,fonts):
+    screen.blit(map_surface,(0,0))
+    for obj in state["towers"] + state["enemies"] + state["projectiles"]: obj.draw(screen) #çiz
+    finiş = state["game_over"] or state["won"]
+    t=find_tower_at(state,mouse) 
+    if t:                                      
+        pygame.draw.circle(screen, (255, 255, 255), (int(t.position.x), int(t.position.y)), int(t.tower_range), 1)
+        info = f"{t.name} Sv.{t.level} Hasar:{int(t.tower_damage)} | X: Sat (+{int(t.spent * 0,7)})"#kule bilgileri
+        info += f" | E: Yükselt ({t.upgrade_cost()})" if t.level < 3 else " | MAX"
+        draw_text(screen, fonts["small"], info, (min(max(t.position.x, 230), WIDTH - 230), max(t.position.y - 40, 60 + 14)), bg=(20, 20, 20))
+    elif not finiş:                     
+        box = pygame.Rect(0, 0, 32, 32) #fare kutusu
+        box.center = (int(mouse.x), int(mouse.y))
+        pygame.draw.rect(screen, (90, 230, 90) if is_avalible(mouse, state["towers"], state["path"]) else (230, 70, 70), box, 2, border_radius=6)
+    pygame.draw.rect(screen, (30, 34, 44), (0, 0, WIDTH,60))   # üst panel
+    draw_text(screen, fonts["normal"], f"Altın: {state['gold']}   Can: {state['lives']}   Dalga: {state['wave']}/{MAX_WAVE}   Düşman: {len(state['enemies']) + len(state['spawn_queue'])}", (10, 6), (255, 215, 0), "left")
+    draw_text(screen, fonts["normal"], f"{MAPS[state['map']]['name']} | {DIFFICULTIES[state['difficulty']]['name']}", (WIDTH - 10, 6), (200, 200, 200), "right")
+    help_txt = "   ".join(f"{i + 1}: {s['name']} ({s['tower_cost']})" for i, s in enumerate(TOWER_TYPES.values()))
+    draw_text(screen, fonts["small"], help_txt + "   E: Yükselt   X: Sat   M: Menü", (10, 36), (180, 190, 210), "left")
+    if state["message_timer"] > 0:         
+        draw_text(screen, fonts["normal"], state["message"], (WIDTH // 2, 60 + 24), (255, 230, 120), bg=(20, 20, 20))
+    elif state["wave_timer"] is not None and not finiş:
+        draw_text(screen, fonts["normal"], f"Sonraki dalga: {state['wave_timer']:.1f} sn", (WIDTH // 2, 60 + 24), bg=(20, 20, 20))
+    if finiş:                                   # oyun bitti
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 160))
+        screen.blit(overlay, (0, 0))
+        draw_text(screen, fonts["big"], "KAZANDIN!" if state["won"] else "OYUN BİTTİ", (WIDTH // 2, HEIGHT // 2 - 20), (120, 230, 120) if state["won"] else (230, 80, 80))
+        draw_text(screen, fonts["normal"], "R: Yeniden başla     M: Menü", (WIDTH // 2, HEIGHT // 2 + 40))  
+
+def draw_text(screen,font,text,pos,color=(255,255,255),align="right",bg = None):
+    img = font.render(text,True,color)
+    block = img.get_rect()#resime dönüştür
+    setattr(block, {"left": "topleft", "center": "center", "right": "topright"}[align], pos)   # hizala
+    if bg: pygame.draw.rect(screen, bg, block.inflate(14, 8), border_radius=5)  
+    screen.blit(img, block)   
+
+def uptade(state,dt):
+    # state["message_timer"]
+    if state["game_over"] or state["won"]: return
+    if state["spawn_queue"]:
+        state["spawn_timer"] -=dt
+        if state["spawn_timer"] <= 0:
+            add_enemy(state, state["spawn_queue"].pop())   
+            state["spawn_timer"] = 0.8 
+    elif not state["enemies"]:
+        if state["wave_timer"] is None:
+            state["gold"] += 30*state["wave"]+10
+            state["won"]= state["wave"]>= 25
+            state["wave_timer"] = 4
+            say(state,"dalga tamamlandı")
+        else:
+            state["wave_timer"] -= dt
+            if state["wave_timer"] <= 0:
+                state["wave"] +=1
+                state["spawn_queue"] = wawe(state["wave"])
+                state["spawn_timer"] = 0,5
+                state["wave_timer"]  = None
+    for tower in state["towers"]:
+        tower.uptade(dt,state["enemies"],state["projectiles"])
+    for project in state["projectiles"]:
+        project.uptade(dt)
+    for enemy in state["enemies"]:
+        enemy.uptade(dt)
+    for e in state["enemies"]:      # sonuçlar
+        if e.reached_end: 
+            state["lives"] -= e.lives_cost     
+        elif not e.alive:
+            state["gold"] += e.reward         
+    state["enemies"] = [e for e in state["enemies"] if e.alive]     
+    state["projectiles"] = [p for p in state["projectiles"] if p.alive] 
+    if state["lives"] <= 0:
+        state["lives"]=0
+        state["game_over"] =  True  
+ 
+
+
+
+
+    
 
 def main():
     pygame.init()
@@ -211,13 +302,14 @@ def main():
     clock = pygame.time.Clock()
     scene="menu"
     difficulty = "normal"
+    font = {k: pygame.font.SysFont("tahoma", s, bold=True) for k, s in (("normal", 20), ("small", 16), ("big", 56))} 
     state = None
     while True:
         dt = clock.tick(60)/1000
         imleç =pygame.math.Vector2(pygame.mouse.get_pos())
         for event in pygame.event.get():
             if event.type == pygame.KEYDOWN:
-                key=event.key()
+                key=event.key
             else: key= None
             if event.type ==pygame.QUIT or key == pygame.K_ESCAPE:
                 pygame.QUIT
@@ -230,13 +322,18 @@ def main():
                     state = reset_game(choosen,difficulty)
                     scene = "aplay"
             elif key is not None:
-                finish = state["game_over"] or state["win"]
+                finish = state["game_over"] or state["won"]
                 if key == pygame.K_ESCAPE:
                     scene= "menu"
                 elif key == pygame.K_r and finish: 
                     state = reset_game(state["map"], state["difficulty"]) 
                 elif not finish :
-                    control(state,key,imleç)    
+                    control(state,key,imleç)
+        if scene == "menu" :
+            draw_menu(screen,difficulty,imleç,font)
+        else:
+            uptade(state,dt)
+            draw_game(screen,state,surface, imleç, font)   
         pygame.display.flip()
 
 
